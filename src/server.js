@@ -6,8 +6,9 @@ import { startScheduler } from "./services/deadlineReminder.js";
 (async () => {
   await sequelize.authenticate();
   console.log("DB terkoneksi");
-  app.listen(process.env.PORT, () => {
-    console.log(`Server jalan di :${process.env.PORT}`);
+  const host = process.env.HOST || "0.0.0.0";
+  app.listen(process.env.PORT, host, () => {
+    console.log(`Server jalan di ${host}:${process.env.PORT}`);
     startScheduler();
   });
 })();
