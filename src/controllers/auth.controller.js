@@ -14,12 +14,14 @@ import {
 import { whatsappConfigured } from "../services/whatsapp.js";
 const googleClient = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
 
-const sign = (u) =>
-  jwt.sign({ id: u.id, role: u.role }, process.env.JWT_SECRET, {
-    expiresIn: process.env.JWT_EXPIRES_IN,
-  });
+// const sign = (u) =>
+//   jwt.sign({ id: u.id, role: u.role }, process.env.JWT_SECRET, {
+//     expiresIn: process.env.JWT_EXPIRES_IN,
+//   });
 
-const publicUser = (u) => ({
+import { bumpTokenVersion, signToken as sign } from "../utils/token.js";
+
+export const publicUser = (u) => ({
   id: u.id,
   name: u.name,
   email: u.email,
@@ -189,11 +191,9 @@ export const updateProfile = async (req, res, next) => {
     if ("phone" in req.body) {
       const p = normalizePhone(req.body.phone);
       if (p === undefined)
-        return res
-          .status(422)
-          .json({
-            message: "Nomor WhatsApp tidak valid. Contoh: 081234567890",
-          });
+        return res.status(422).json({
+          message: "Nomor WhatsApp tidak valid. Contoh: 081234567890",
+        });
       patch.phone = p;
       if (p !== user.phone) patch.phone_verified_at = null; // nomor baru wajib diverifikasi ulang
     }
@@ -213,16 +213,18 @@ export const changePassword = async (req, res, next) => {
         .status(422)
         .json({ message: "Password baru minimal 6 karakter" });
     const user = await User.findByPk(req.user.id);
-
-    // user Google yang belum punya password boleh langsung membuat password
     if (
       user.password_hash &&
       !(await bcrypt.compare(current_password || "", user.password_hash))
     )
       return res.status(400).json({ message: "Password saat ini salah" });
-
     await user.update({ password_hash: await bcrypt.hash(new_password, 10) });
-    res.json({ message: "Password diperbarui" });
+    await bumpTokenVersion(user); // perangkat lain otomatis keluar
+    res.json({
+      message: "Password diperbarui",
+      token: sign(user),
+      user: publicUser(user),
+    });
   } catch (e) {
     next(e);
   }
