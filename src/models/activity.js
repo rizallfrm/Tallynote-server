@@ -21,6 +21,8 @@ export const Activity = sequelize.define(
     workspace_id: { type: DataTypes.BIGINT, allowNull: true },
     workspace_task_id: { type: DataTypes.BIGINT, allowNull: true },
     workspace_meeting_id: { type: DataTypes.BIGINT, allowNull: true },
+    project_id: { type: DataTypes.BIGINT, allowNull: true },
+
   },
   { tableName: "activities" },
 );

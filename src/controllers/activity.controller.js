@@ -7,7 +7,9 @@ import {
   ReminderLog,
   Tag,
   Workspace,
+  Project,
 } from "../models/index.js";
+
 import { ensureUserSynced } from "../services/collabSync.js";
 
 import {
@@ -27,6 +29,7 @@ const EDITABLE = [
   "obstacle",
   "status",
   "is_favorite",
+  "project_id",
 ];
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const pick = (o, keys) =>
@@ -131,7 +134,14 @@ export const create = async (req, res, next) => {
 
     const manual = mode === "manual";
     const clean = (v) => (v && String(v).trim()) || null;
-
+    const projectId = req.body.project_id || null;
+    if (
+      projectId &&
+      !(await Project.findOne({
+        where: { id: projectId, user_id: req.user.id },
+      }))
+    )
+      return res.status(400).json({ message: "Proyek tidak ditemukan" });
     const activity = await Activity.create({
       deadline_at: dl.value ?? null,
 
@@ -149,6 +159,7 @@ export const create = async (req, res, next) => {
       ai_generated: !manual,
       ai_generated_at: manual ? null : new Date(),
       is_favorite: !!is_favorite,
+      project_id: projectId,
     });
 
     if (!manual) {
@@ -187,32 +198,59 @@ export const list = async (req, res, next) => {
     else if (end) where.activity_date = { [Op.lte]: end };
     if (category_id) where.category_id = category_id;
     if (status) where.status = status;
+    if (/^\d+$/.test(req.query.project_id || ""))
+      where.project_id = req.query.project_id;
+
     if (favorite === "1") where.is_favorite = true;
     if (req.query.source === "together") where.workspace_id = { [Op.ne]: null };
     if (req.query.source === "personal") where.workspace_id = null;
 
     if (tag) {
-      const t = await Tag.findOne({ where: { user_id: req.user.id, name: String(tag).toLowerCase() } });
+      const t = await Tag.findOne({
+        where: { user_id: req.user.id, name: String(tag).toLowerCase() },
+      });
       const ids = t
-        ? (await ActivityTag.findAll({ where: { tag_id: t.id }, attributes: ["activity_id"] })).map((r) => r.activity_id)
+        ? (
+            await ActivityTag.findAll({
+              where: { tag_id: t.id },
+              attributes: ["activity_id"],
+            })
+          ).map((r) => r.activity_id)
         : [];
       where.id = { [Op.in]: ids };
     }
 
     if (q && q.trim()) {
       const like = `%${q.trim().replace(/[%_\\]/g, "\\$&")}%`;
-      where[Op.or] = ["title", "activity_input", "description", "learning", "obstacle"].map(
-        (f) => ({ [f]: { [Op.iLike]: like } })
-      );
+      where[Op.or] = [
+        "title",
+        "activity_input",
+        "description",
+        "learning",
+        "obstacle",
+      ].map((f) => ({ [f]: { [Op.iLike]: like } }));
     }
 
     const { rows, count } = await Activity.findAndCountAll({
-      where, include: REL, distinct: true,
-      order: [["activity_date", dir], ["id", dir]],
-      limit, offset: (page - 1) * limit,
+      where,
+      include: REL,
+      distinct: true,
+      order: [
+        ["activity_date", dir],
+        ["id", dir],
+      ],
+      limit,
+      offset: (page - 1) * limit,
     });
-    res.json({ items: rows, total: count, page, pages: Math.max(1, Math.ceil(count / limit)) });
-  } catch (e) { next(e); }
+    res.json({
+      items: rows,
+      total: count,
+      page,
+      pages: Math.max(1, Math.ceil(count / limit)),
+    });
+  } catch (e) {
+    next(e);
+  }
 };
 
 export const getOne = async (req, res, next) => {
@@ -237,6 +275,14 @@ export const update = async (req, res, next) => {
       req.body,
       linked ? ["learning", "obstacle", "is_favorite"] : EDITABLE,
     );
+    if (body.project_id === "") body.project_id = null;
+    if (
+      body.project_id &&
+      !(await Project.findOne({
+        where: { id: body.project_id, user_id: req.user.id },
+      }))
+    )
+      return res.status(400).json({ message: "Proyek tidak ditemukan" });
     if (body.status && !STATUSES.includes(body.status))
       return res.status(422).json({ message: "Status tidak valid" });
     if (body.is_favorite !== undefined) body.is_favorite = !!body.is_favorite;
@@ -274,11 +320,9 @@ export const regenerate = async (req, res, next) => {
     if (!a)
       return res.status(404).json({ message: "Aktivitas tidak ditemukan" });
     if (isLinked(a))
-      return res
-        .status(400)
-        .json({
-          message: "Aktivitas dari Together tidak bisa digenerate ulang",
-        });
+      return res.status(400).json({
+        message: "Aktivitas dari Together tidak bisa digenerate ulang",
+      });
 
     await runAI(a);
     await refreshDailySummary(req.user.id, a.activity_date);
@@ -294,12 +338,10 @@ export const remove = async (req, res, next) => {
     if (!a)
       return res.status(404).json({ message: "Aktivitas tidak ditemukan" });
     if (isLinked(a))
-      return res
-        .status(400)
-        .json({
-          message:
-            "Aktivitas ini berasal dari Together. Ia terhapus otomatis jika tugas atau meeting-nya dihapus.",
-        });
+      return res.status(400).json({
+        message:
+          "Aktivitas ini berasal dari Together. Ia terhapus otomatis jika tugas atau meeting-nya dihapus.",
+      });
     const date = a.activity_date;
     await a.destroy();
     await refreshDailySummary(req.user.id, date);
