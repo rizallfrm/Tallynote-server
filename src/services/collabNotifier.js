@@ -4,7 +4,9 @@ import {
   WorkspaceMember, WorkspacePost, WorkspaceTask,
 } from "../models/index.js";
 import { sendWhatsApp, whatsappConfigured } from "./whatsapp.js";
-
+import { AppNotification } from "../models/index.js";
+import { splitText } from "./inapp.js";
+import { okTz, quietUntil } from "./quiet.js";
 const MIN = 60 * 1000;
 const HOUR = 60 * MIN;
 const MAX_ATTEMPTS = 5;
@@ -44,6 +46,7 @@ export const logActivity = (workspace_id, user_id, body) =>
  * Masukkan notifikasi ke antrean. Tidak pernah melempar error.
  * Kunci (user_id, event_key) unik, jadi event yang sama tidak dikirim dua kali.
  */
+const QUIET_TYPES = new Set(["task", "update"]); 
 export async function notify({ workspaceId, userIds, type, key, text, exceptUserId }) {
   try {
     const ids = [...new Set((userIds || []).map(String))].filter((u) => u && u !== String(exceptUserId));
@@ -52,6 +55,11 @@ export async function notify({ workspaceId, userIds, type, key, text, exceptUser
       ids.map((user_id) => ({ user_id, workspace_id: workspaceId, type, event_key: key, text })),
       { ignoreDuplicates: true }
     );
+    const { title, body, link: path } = splitText(text);
+    await AppNotification.bulkCreate(
+      ids.map((user_id) => ({ user_id, type, title, body, link: path, event_key: key })),
+      { ignoreDuplicates: true }
+    ).catch((e) => console.error("notifikasi dalam aplikasi gagal:", e.message));
     setImmediate(() => processOutbox().catch(() => {}));
   } catch (e) {
     console.error("notify gagal:", e.name, e.message || "(tanpa pesan)");
@@ -76,6 +84,12 @@ async function deliver(row, attempt) {
       why = "bukan anggota ruang";
     if (why) return await set("skipped", why);
 
+    // jam tenang: tahan sampai selesai (percobaan tidak dihitung)
+    if (QUIET_TYPES.has(row.type)) {
+      const until = quietUntil(s, okTz(user.timezone));
+      if (until) return await set("pending", null, { attempts: row.attempts, next_attempt_at: until });
+    }
+
     await sendWhatsApp({
       to: user.phone,
       text: row.text,
@@ -83,9 +97,9 @@ async function deliver(row, attempt) {
       params: [row.text.replace(/\s*\n+\s*/g, " | ")],
     });
     await set("sent");
-    console.log(`Together WA (${row.type}) -> user #${row.user_id} terkirim`);
+    console.log(`WA (${row.type}) -> user #${row.user_id} terkirim`);
   } catch (e) {
-    console.error(`Together WA #${row.id} gagal:`, e.message);
+    console.error(`WA #${row.id} gagal:`, e.message);
     await set(attempt >= MAX_ATTEMPTS ? "failed" : "pending", String(e.message).slice(0, 500), {
       next_attempt_at: new Date(Date.now() + attempt * 5 * MIN),
     });
