@@ -1,4 +1,3 @@
-
 import rateLimit from "express-rate-limit";
 
 export const authLimiter = rateLimit({
@@ -6,6 +5,18 @@ export const authLimiter = rateLimit({
   limit: 30,
   standardHeaders: true,
   legacyHeaders: false,
+  message: {
+    message: "Terlalu banyak percobaan, coba lagi nanti",
+  },
+});
+const common = {
+  windowMs: 15 * 60 * 1000,
+  standardHeaders: true,
+  legacyHeaders: false,
+};
+export const otpLimiter = rateLimit({
+  ...common,
+  limit: 10,
   message: {
     message: "Terlalu banyak percobaan, coba lagi nanti",
   },
