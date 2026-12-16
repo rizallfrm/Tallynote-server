@@ -15,6 +15,8 @@ export const User = sequelize.define(
     email_verified_at: DataTypes.DATE,
     phone: { type: DataTypes.STRING(20), allowNull: true },
     phone_verified_at: DataTypes.DATE,
+    token_version: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
+
   },
   { tableName: "users" },
 );

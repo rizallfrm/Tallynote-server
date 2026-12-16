@@ -1,14 +1,16 @@
 import { UserSetting } from "../models/index.js";
 
-const getOrCreate = async (userId) =>
-  (await UserSetting.findOrCreate({ where: { user_id: userId } }))[0];
+const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/;
+const BOOLS = [
+  "reminder_enabled", "notify_email", "notify_whatsapp", "quiet_enabled", "briefing_enabled",
+  "collab_notify_task", "collab_notify_deadline", "collab_notify_meeting", "collab_notify_update",
+];
+const TIMES = ["quiet_start", "quiet_end", "briefing_time"];
+
+const getOrCreate = async (userId) => (await UserSetting.findOrCreate({ where: { user_id: userId } }))[0];
 
 export const get = async (req, res, next) => {
-  try {
-    res.json(await getOrCreate(req.user.id));
-  } catch (e) {
-    next(e);
-  }
+  try { res.json(await getOrCreate(req.user.id)); } catch (e) { next(e); }
 };
 
 export const update = async (req, res, next) => {
@@ -16,24 +18,15 @@ export const update = async (req, res, next) => {
     const s = await getOrCreate(req.user.id);
     const b = req.body;
     const data = {};
-    if (b.reminder_enabled !== undefined)
-      data.reminder_enabled = !!b.reminder_enabled;
-    if (b.reminder_time !== undefined)
-      data.reminder_time = b.reminder_time || null;
+    for (const k of BOOLS) if (b[k] !== undefined) data[k] = !!b[k];
+    for (const k of TIMES)
+      if (b[k] !== undefined) {
+        if (!TIME_RE.test(b[k])) return res.status(422).json({ message: "Format jam tidak valid" });
+        data[k] = b[k];
+      }
+    if (b.reminder_time !== undefined) data.reminder_time = b.reminder_time || null;
     if (b.language) data.language = b.language;
-    if (b.notify_email !== undefined) data.notify_email = !!b.notify_email;
-    if (b.notify_whatsapp !== undefined)
-      data.notify_whatsapp = !!b.notify_whatsapp;
-    for (const k of [
-      "collab_notify_task",
-      "collab_notify_deadline",
-      "collab_notify_meeting",
-      "collab_notify_update",
-    ])
-      if (b[k] !== undefined) data[k] = !!b[k];
     await s.update(data);
     res.json(s);
-  } catch (e) {
-    next(e);
-  }
+  } catch (e) { next(e); }
 };
