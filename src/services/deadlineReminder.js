@@ -5,6 +5,8 @@ import { emailConfigured, sendEmail } from "./mailer.js";
 import { sendWhatsApp, whatsappConfigured } from "./whatsapp.js";
 import { enqueueCollabReminders, processOutbox } from "./collabNotifier.js";
 import { completeEndedMeetings } from "./collabSync.js";
+import { nextLifeJobAt, runLifeJobs } from "./lifeJobs.js";
+
 
 const MINUTE = 60 * 1000;
 const HOUR = 60 * MINUTE;
@@ -144,6 +146,8 @@ async function collabCycle() {
     await enqueueCollabReminders();
     await completeEndedMeetings();
     await processOutbox();
+    await runLifeJobs();
+
   } catch (e) {
     console.error("Collab scheduler error:", e.name, e.message || "(tanpa pesan)", e.sql || "");
   } finally {
