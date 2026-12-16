@@ -24,6 +24,13 @@ import {
   MeetingAttendee,
   NotificationOutbox,
 } from "./collab.js";
+import {
+  Note,
+  Project,
+  MoodCheckin,
+  AppNotification,
+  SecurityOtp,
+} from "./life.js";
 
 User.hasMany(Activity, { foreignKey: "user_id", onDelete: "CASCADE" });
 Activity.belongsTo(User, { foreignKey: "user_id" });
@@ -109,6 +116,13 @@ WorkspaceMeeting.belongsToMany(User, {
   otherKey: "user_id",
 });
 
+User.hasMany(Project, { foreignKey: "user_id", onDelete: "CASCADE" });
+Project.hasMany(Activity, { foreignKey: "project_id", onDelete: "SET NULL" });
+Activity.belongsTo(Project, { foreignKey: "project_id" });
+User.hasMany(Note, { foreignKey: "user_id", onDelete: "CASCADE" });
+User.hasMany(MoodCheckin, { foreignKey: "user_id", onDelete: "CASCADE" });
+User.hasMany(AppNotification, { foreignKey: "user_id", onDelete: "CASCADE" });
+
 Activity.belongsTo(Workspace, { foreignKey: "workspace_id" });
 export {
   sequelize,
@@ -134,5 +148,10 @@ export {
   TaskAssignee,
   WorkspaceInvite,
   Workspace,
-  NotificationOutbox
+  NotificationOutbox,
+  Note,
+  Project,
+  MoodCheckin,
+  AppNotification,
+  SecurityOtp,
 };
