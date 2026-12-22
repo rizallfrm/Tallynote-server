@@ -9,6 +9,7 @@ import { extractActivities } from "./gemini.service.js";
 import { localDay, okTz } from "./quiet.js";
 import { refreshDailySummary } from "./summary.service.js";
 import { fetchAudio } from "./waMedia.js";
+import * as Msg from "./waMessages.js";
 import { sendWhatsApp } from "./whatsapp.js";
 
 const MIN = 60 * 1000;
@@ -17,23 +18,7 @@ const MAX_TEXT = 2000;
 const MAX_ITEMS = 5;
 const AI_LIMIT = 20;              // permintaan AI per user
 const AI_WINDOW = 15 * MIN;
-const STATUS = { planned: "Direncanakan", in_progress: "Berjalan", completed: "Selesai" };
-
-const HELP = [
-  "*Asisten Tallynote* 📝",
-  "",
-  "*/tally* : aktifkan asisten, lalu kirim voice note atau teks",
-  "*/tally <kegiatan>* : langsung catat lewat teks",
-  "*/tally list* : kegiatan yang belum selesai",
-  "*/tally selesai 1* : tandai nomor 1 dari list selesai",
-  "*/tally batal* : hapus catatan terakhir",
-  "*/tally stop* : matikan asisten",
-  "*/tally help* : tampilkan bantuan ini",
-  "",
-  `Setelah /tally, asisten aktif ${SESSION_MIN} menit. Di luar itu pesanmu tidak diproses.`,
-  "",
-  'Contoh: "saya harus melakukan deploy dan deadline-nya tanggal 23 jam 18.00"',
-].join("\n");
+const STATUSES = ["planned", "in_progress", "completed"];
 
 /* ================= Tanggal ================= */
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -53,12 +38,6 @@ export function zonedToDate(day, time, tz) {
   for (let i = 0; i < 2; i++) ms += want - wall(ms);
   return new Date(ms);
 }
-
-const fmtDeadline = (d, tz) =>
-  new Date(d).toLocaleString("id-ID", {
-    timeZone: tz, weekday: "long", day: "numeric", month: "long", year: "numeric",
-    hour: "2-digit", minute: "2-digit", timeZoneName: "short",
-  });
 
 const dayLabel = (d, tz) =>
   `${d.toLocaleDateString("id-ID", { timeZone: tz, weekday: "long" })} ${localDay(tz, d)}`;
@@ -90,57 +69,58 @@ export function parseCommand(message) {
   return { name: "record", text: rest };
 }
 
+// milik Together diubah dari ruangnya, jadi tidak ikut di sini
+const openWhere = (user) => ({
+  user_id: user.id, status: { [Op.ne]: "completed" },
+  workspace_task_id: null, workspace_meeting_id: null,
+});
+
 async function listOpen(user, session, tz) {
   const rows = await Activity.findAll({
-    where: {
-      user_id: user.id, status: { [Op.ne]: "completed" },
-      workspace_task_id: null, workspace_meeting_id: null, // milik Together diubah dari ruangnya
-    },
+    where: openWhere(user),
     order: [[sequelize.literal("deadline_at IS NULL"), "ASC"], ["deadline_at", "ASC"], ["id", "DESC"]],
     limit: 10,
   });
   await session.update({ last_list_ids: rows.map((a) => a.id) });
-  if (!rows.length) return "Tidak ada kegiatan pribadi yang belum selesai. 🎉";
-  return [
-    "*Belum selesai*", "",
-    ...rows.map((a, i) => {
-      const late = a.deadline_at && new Date(a.deadline_at) < new Date() ? " ⚠️ terlewat" : "";
-      return `${i + 1}. ${a.title}\n   ${a.deadline_at ? `⏰ ${fmtDeadline(a.deadline_at, tz)}${late}` : "Tanpa deadline"}`;
-    }),
-    "", "Tandai selesai dengan */tally selesai <nomor>*",
-  ].join("\n");
+  return Msg.list(rows, tz);
 }
 
 async function markDone(user, session, n) {
   const id = n ? session.last_list_ids?.[n - 1] : null;
-  if (!id) return "Nomor tidak ditemukan. Kirim */tally list* dulu, lalu */tally selesai <nomor>*.";
+  if (!id) return Msg.badNumber();
   const a = await Activity.findOne({
     where: { id, user_id: user.id, workspace_task_id: null, workspace_meeting_id: null },
   });
-  if (!a) return "Kegiatan itu sudah tidak ada. Kirim */tally list* untuk daftar terbaru.";
-  if (a.status === "completed") return `*${a.title}* memang sudah selesai.`;
+  if (!a) return Msg.gone();
+  if (a.status === "completed") return Msg.alreadyDone(a);
   await a.update({ status: "completed" });
   await refreshDailySummary(user.id, a.activity_date);
-  return `✅ *${a.title}* ditandai selesai.`;
+
+  const left = await Activity.count({ where: openWhere(user) });
+  const next = await Activity.findOne({
+    where: { ...openWhere(user), deadline_at: { [Op.gt]: new Date() } },
+    order: [["deadline_at", "ASC"]],
+  });
+  return Msg.done(a, { left, next });
 }
 
 async function undo(user, session) {
   const ids = session.last_created_ids || [];
   const rows = ids.length ? await Activity.findAll({ where: { id: ids, user_id: user.id } }) : [];
   await session.update({ last_created_ids: [] });
-  if (!rows.length) return "Tidak ada catatan terakhir yang bisa dibatalkan.";
+  if (!rows.length) return Msg.nothingToUndo();
   for (const a of rows) await a.destroy();
   for (const d of new Set(rows.map((a) => a.activity_date))) await refreshDailySummary(user.id, d);
-  return `🗑️ Dihapus: ${rows.map((a) => `*${a.title}*`).join(", ")}`;
+  return Msg.undone(rows);
 }
 
 /* ================= Mencatat ================= */
 async function record(user, session, tz, { text, audio }) {
-  if (overLimit(String(user.id))) return "Terlalu banyak permintaan. Coba lagi beberapa menit lagi.";
+  if (overLimit(String(user.id))) return Msg.tooMany();
 
   const cats = (await Category.findAll({ where: { is_active: true }, order: [["id", "ASC"]] }))
     .filter((c) => c.name !== "Kolaborasi"); // khusus tugas dan meeting Together
-  if (!cats.length) return "Belum ada kategori aktif di Tallynote, jadi kegiatan belum bisa dicatat.";
+  if (!cats.length) return Msg.noCategory();
 
   const now = new Date();
   const today = localDay(tz, now);
@@ -152,16 +132,15 @@ async function record(user, session, tz, { text, audio }) {
   });
 
   const source = (audio ? out.transcript : text).slice(0, MAX_TEXT);
-  const heard = audio && source ? `\n\n🎙️ Terdengar: "${source}"` : "";
+  const heard = audio ? source : "";
   const items = out.activities.filter((i) => String(i?.title || "").trim()).slice(0, MAX_ITEMS);
-  if (!items.length)
-    return `Belum ada kegiatan yang bisa dicatat dari ${audio ? "voice note" : "pesan"} itu. Sebutkan kegiatan dan deadline-nya.${heard}`;
+  if (!items.length) return Msg.nothingFound({ heard, audio: !!audio });
 
   const rows = [];
   const past = [];
   for (const i of items) {
     const title = String(i.title).trim().slice(0, 200);
-    const status = STATUS[i.status] ? i.status : "planned";
+    const status = STATUSES.includes(i.status) ? i.status : "planned";
     const day = validDate(i.deadline_date);
     const hasTime = TIME_RE.test(i.deadline_time || "");
     const deadline = day ? zonedToDate(day, hasTime ? i.deadline_time : "23:59", tz) : null;
@@ -189,21 +168,13 @@ async function record(user, session, tz, { text, audio }) {
     for (const d of new Set(created.map((a) => a.activity_date))) await refreshDailySummary(user.id, d);
   }
 
-  const lines = [];
-  if (created.length) lines.push(`✅ *Tercatat di Tallynote*${created.length > 1 ? ` (${created.length} kegiatan)` : ""}`);
-  created.forEach((a, k) => {
-    lines.push("", `Kegiatan: *${a.title}*`, `Kategori: ${rows[k].cat.name}`, `Status: ${STATUS[a.status]}`);
-    lines.push(a.deadline_at
-      ? `Deadline: ${fmtDeadline(a.deadline_at, tz)}${rows[k].noTime ? " (jam tidak disebut)" : ""}`
-      : "Deadline: tidak disebut");
-    lines.push(link(`/activities/${a.id}`));
+  return Msg.recorded({
+    items: created.map((activity, k) => ({
+      activity, category: rows[k].cat.name, noTime: rows[k].noTime, url: link(`/activities/${activity.id}`),
+    })),
+    past, tz, heard,
+    remindersOff: created.some((a) => a.deadline_at && a.status !== "completed") && !user.UserSetting?.notify_whatsapp,
   });
-  for (const p of past)
-    lines.push("", `⚠️ *${p.title}* tidak dicatat karena deadline-nya sudah lewat (${fmtDeadline(p.deadline, tz)}). Kirim ulang dengan tanggal lengkap.`);
-  if (created.some((a) => a.deadline_at) && !user.UserSetting?.notify_whatsapp)
-    lines.push("", "Pengingat WhatsApp masih mati. Aktifkan di Akun → Notifikasi.");
-  if (created.length) lines.push("", "Salah? Kirim */tally batal*");
-  return lines.join("\n").trim() + heard;
 }
 
 /* ================= Pesan masuk ================= */
@@ -237,7 +208,7 @@ export async function handleInbound(b) {
 
   if (!user) {
     if (cmd && !overLimit(`tamu:${phone}`) && (await claim(b)))
-      await reply(`Nomor ini belum terhubung ke Tallynote. Verifikasi dulu di Akun → Notifikasi:\n${link("/settings?tab=notif")}`);
+      await reply(Msg.notLinked(link("/settings?tab=notif")));
     return;
   }
 
@@ -251,18 +222,17 @@ export async function handleInbound(b) {
   const tz = okTz(user.timezone);
   try {
     switch (cmd?.name) {
-      case "help": return await reply(HELP);
+      case "help": return await reply(Msg.help());
       case "list": return await reply(await listOpen(user, session, tz));
       case "done": return await reply(await markDone(user, session, cmd.n));
       case "undo": return await reply(await undo(user, session));
       case "stop":
         await session.update({ active_until: null });
-        return await reply("Asisten dimatikan. Kirim */tally* untuk mengaktifkan lagi.");
+        return await reply(Msg.stopped());
       case "start":
         if (b.url) break; // file dengan keterangan "/tally": langsung diproses
         await extend(session);
-        return await reply(
-          `🎙️ Asisten aktif ${SESSION_MIN} menit. Kirim voice note atau teks berisi kegiatan dan deadline-nya.\n\nLihat perintah lain: */tally help*`);
+        return await reply(Msg.started(user, SESSION_MIN));
       default:
     }
 
@@ -273,7 +243,7 @@ export async function handleInbound(b) {
       const text = (cmd ? cmd.text : String(b.message || "")).trim();
       // penanda dari Fonnte untuk pesan bukan teks yang filenya tidak ikut dikirim
       if (!text || /^non[- ]?text message$/i.test(text))
-        return await reply("File voice note tidak diteruskan ke Tallynote, jadi belum bisa diproses. Kirim lewat teks dulu: */tally <kegiatan>*");
+        return await reply(Msg.noFile());
       input = { text };
     }
 
@@ -283,7 +253,7 @@ export async function handleInbound(b) {
   } catch (e) {
     console.error(`Asisten WA (user #${user.id}) gagal:`, e.name, e.message);
     const known = e.name === "AiError" || e.name === "MediaError";
-    await reply(known ? `⚠️ ${e.message.replace(/,? atau isi manual/, "")}` : "⚠️ Terjadi kesalahan. Cek */tally list* sebelum mengirim ulang.")
+    await reply(known ? Msg.failed(e.message.replace(/,? atau isi manual/, "")) : Msg.crashed())
       .catch((err) => console.error("Balasan WA gagal:", err.message));
   }
 }
