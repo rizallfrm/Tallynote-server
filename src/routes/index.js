@@ -18,7 +18,7 @@ import * as Bk from "../controllers/backup.controller.js";
 import * as N from "../controllers/notification.controller.js";
 import collab from "./collab.js";
 import life from "./life.js";
-
+import whatsapp from "./whatsapp.js";
 
 
 const r = Router();
@@ -94,6 +94,7 @@ r.post("/ask", auth, aiLimiter, Ask.ask);
 // backup
 r.get("/backup", auth, Bk.exportData);
 r.post("/backup/import", auth, Bk.importData);
+r.use(whatsapp);
 r.use(collab);
 r.use(life); 
 

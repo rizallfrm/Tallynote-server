@@ -31,6 +31,7 @@ import {
   AppNotification,
   SecurityOtp,
 } from "./life.js";
+import { WaSession, WaInbound } from "./waAssistant.js";
 
 User.hasMany(Activity, { foreignKey: "user_id", onDelete: "CASCADE" });
 Activity.belongsTo(User, { foreignKey: "user_id" });
@@ -122,6 +123,7 @@ Activity.belongsTo(Project, { foreignKey: "project_id" });
 User.hasMany(Note, { foreignKey: "user_id", onDelete: "CASCADE" });
 User.hasMany(MoodCheckin, { foreignKey: "user_id", onDelete: "CASCADE" });
 User.hasMany(AppNotification, { foreignKey: "user_id", onDelete: "CASCADE" });
+User.hasOne(WaSession, { foreignKey: "user_id", onDelete: "CASCADE" });
 
 Activity.belongsTo(Workspace, { foreignKey: "workspace_id" });
 export {
@@ -154,4 +156,6 @@ export {
   MoodCheckin,
   AppNotification,
   SecurityOtp,
+  WaSession,
+  WaInbound,
 };

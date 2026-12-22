@@ -29,7 +29,8 @@ app.use(cors({
 }));
 
 app.use(express.json({ limit: "100kb" }));
-app.use(morgan("dev"));
+// URL webhook memuat kunci rahasia, jadi tidak ikut ditulis ke log
+app.use(morgan("dev", { skip: (req) => req.originalUrl.startsWith("/api/webhooks/") }));
 
 app.get("/health", (req, res) => {
   res.json({ ok: true });
