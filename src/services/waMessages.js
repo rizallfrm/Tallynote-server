@@ -1,9 +1,6 @@
 /* Semua teks balasan asisten WhatsApp. Ubah gaya bahasa cukup dari file ini.
    Format WhatsApp: *tebal*, _miring_, `perintah`, dan "> " untuk kutipan. */
 
-// ubah ke false jika gateway tidak meneruskan voice note
-const VOICE = true;
-
 const STATUS = { planned: "📌 Direncanakan", in_progress: "🚧 Sedang berjalan", completed: "✅ Selesai" };
 const MIN = 60 * 1000;
 const HOUR = 60 * MIN;
@@ -35,15 +32,18 @@ export function relative(d, now = Date.now()) {
   return ms >= 0 ? `${text} lagi` : `lewat ${text}`;
 }
 
-export const help = () => [
+export const help = (voiceUrl) => [
   "🌿 *Asisten Tallynote*",
-  VOICE ? "_Ngomong aja, biar Tally yang catat._" : "_Ketik aja, biar Tally yang catat._",
+  "_Ngomong aja, biar Tally yang catat._",
   "",
-  "*✍️ MENCATAT*",
-  "`/tally`",
-  VOICE ? "Nyalakan asisten, lalu kirim voice note atau teks" : "Nyalakan asisten, lalu kirim kegiatanmu",
+  "*🎙️ PAKAI SUARA*",
+  `Rekam di sini: ${voiceUrl}`,
+  "",
+  "*✍️ PAKAI TEKS*",
   "`/tally deploy besok jam 18.00`",
   "Langsung catat dalam satu pesan",
+  "`/tally`",
+  "Dapatkan tautan rekam, atau lanjut mengetik",
   "",
   "*📋 MENGELOLA*",
   "`/tally list`",
@@ -59,13 +59,16 @@ export const help = () => [
   "> Saya harus deploy, deadline-nya tanggal 23 jam 18.00",
 ].join("\n");
 
-export const started = (user, minutes) => [
+export const started = (user, minutes, voiceUrl) => [
   `👋 *Halo${firstName(user) ? ` ${firstName(user)}` : ""}, Tally siap mencatat!*`,
   "",
-  VOICE ? "🎙️ Kirim voice note atau ketik kegiatanmu, misalnya:" : "✍️ Ketik kegiatanmu, misalnya:",
+  "🎙️ *Pakai suara?* Rekam di sini:",
+  voiceUrl,
+  "",
+  "✍️ *Atau ketik di chat ini,* misalnya:",
   "> Besok jam 3 sore harus kirim laporan",
   "",
-  `⏳ Aktif ${minutes} menit`,
+  `⏳ Chat aktif ${minutes} menit`,
   "Perintah lain: `/tally help`",
 ].join("\n");
 
@@ -152,12 +155,10 @@ export const notLinked = (url) => [
   "Verifikasi dulu di Akun → Notifikasi, lalu kirim `/tally` lagi:", `🔗 ${url}`,
 ].join("\n");
 
-export const noFile = () => [
-  "🎙️ *Voice note-nya tidak sampai ke Tally.*", "",
-  "Kirim lewat teks dulu, ya:", "`/tally kirim laporan besok jam 15.00`",
+export const noFile = (voiceUrl) => [
+  "🎙️ *Voice note di chat belum bisa Tally dengar.*", "",
+  "Rekam di sini, ya. Hasilnya langsung tercatat:", voiceUrl,
 ].join("\n");
 
-export const tooMany = () => "🐢 *Pelan-pelan, ya.*\nTerlalu banyak permintaan. Coba lagi beberapa menit lagi.";
-export const noCategory = () => "⚠️ Belum ada kategori aktif di Tallynote, jadi kegiatan belum bisa dicatat.";
 export const failed = (message) => `⚠️ *Belum berhasil*\n${message}`;
 export const crashed = () => "⚠️ *Ada kendala di Tally.*\nCek `/tally list` dulu sebelum mengirim ulang, supaya tidak tercatat dua kali.";

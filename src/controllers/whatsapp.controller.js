@@ -1,5 +1,6 @@
 import crypto from "crypto";
-import { enqueueInbound } from "../services/waAssistant.js";
+import { enqueueInbound, recordFromApp } from "../services/waAssistant.js";
+import { readAudio } from "../services/waMedia.js";
 import { normalizePhone } from "../utils/phone.js";
 
 const MIN_SECRET = 24;
@@ -18,6 +19,13 @@ export const verifySecret = (req, res, next) =>
 
 export const info = (req, res) =>
   res.json({ enabled: enabled(), number: normalizePhone(process.env.WA_BOT_NUMBER) || null });
+
+export const voice = async (req, res, next) => {
+  try {
+    const audio = readAudio(req.body, req.headers["content-type"]);
+    res.status(201).json(await recordFromApp(req.user.id, audio, { notify: enabled() }));
+  } catch (e) { next(e); }
+};
 
 // Dijawab langsung supaya Fonnte tidak menunggu AI; pemrosesan berjalan di belakang
 export const fonnte = (req, res) => {

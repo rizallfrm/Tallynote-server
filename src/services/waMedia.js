@@ -5,7 +5,7 @@ const MIME = {
 };
 
 export class MediaError extends Error {
-  constructor(message) { super(message); this.name = "MediaError"; }
+  constructor(message, status = 400) { super(message); this.name = "MediaError"; this.status = status; }
 }
 
 function mimeOf(extension, filename, header, buf) {
@@ -16,6 +16,13 @@ function mimeOf(extension, filename, header, buf) {
   if (type === "audio/mpeg") return "audio/mp3";
   if (["audio/mp4", "audio/x-m4a"].includes(type)) return "audio/m4a";
   return Object.values(MIME).includes(type) ? type : null;
+}
+
+// rekaman yang dikirim langsung dari aplikasi
+export function readAudio(buf, contentType) {
+  const mimeType = Buffer.isBuffer(buf) && buf.length ? mimeOf(null, null, contentType, buf) : null;
+  if (!mimeType) throw new MediaError("Rekaman kosong atau formatnya belum didukung. Coba rekam lagi.");
+  return { data: buf.toString("base64"), mimeType };
 }
 
 export async function fetchAudio({ url, extension, filename }) {

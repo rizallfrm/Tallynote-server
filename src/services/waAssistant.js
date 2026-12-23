@@ -8,7 +8,7 @@ import { link } from "./collabNotifier.js";
 import { extractActivities } from "./gemini.service.js";
 import { localDay, okTz } from "./quiet.js";
 import { refreshDailySummary } from "./summary.service.js";
-import { fetchAudio } from "./waMedia.js";
+import { MediaError, fetchAudio } from "./waMedia.js";
 import * as Msg from "./waMessages.js";
 import { sendWhatsApp } from "./whatsapp.js";
 
@@ -115,12 +115,14 @@ async function undo(user, session) {
 }
 
 /* ================= Mencatat ================= */
-async function record(user, session, tz, { text, audio }) {
-  if (overLimit(String(user.id))) return Msg.tooMany();
+// dipakai oleh pesan WhatsApp dan halaman rekam suara di aplikasi
+async function capture(user, session, tz, { text, audio }) {
+  if (overLimit(String(user.id)))
+    throw new MediaError("Terlalu banyak permintaan. Coba lagi beberapa menit lagi.", 429);
 
   const cats = (await Category.findAll({ where: { is_active: true }, order: [["id", "ASC"]] }))
     .filter((c) => c.name !== "Kolaborasi"); // khusus tugas dan meeting Together
-  if (!cats.length) return Msg.noCategory();
+  if (!cats.length) throw new MediaError("Belum ada kategori aktif di Tallynote, jadi kegiatan belum bisa dicatat.");
 
   const now = new Date();
   const today = localDay(tz, now);
@@ -134,7 +136,6 @@ async function record(user, session, tz, { text, audio }) {
   const source = (audio ? out.transcript : text).slice(0, MAX_TEXT);
   const heard = audio ? source : "";
   const items = out.activities.filter((i) => String(i?.title || "").trim()).slice(0, MAX_ITEMS);
-  if (!items.length) return Msg.nothingFound({ heard, audio: !!audio });
 
   const rows = [];
   const past = [];
@@ -168,13 +169,37 @@ async function record(user, session, tz, { text, audio }) {
     for (const d of new Set(created.map((a) => a.activity_date))) await refreshDailySummary(user.id, d);
   }
 
-  return Msg.recorded({
+  return {
+    audio: !!audio,
     items: created.map((activity, k) => ({
       activity, category: rows[k].cat.name, noTime: rows[k].noTime, url: link(`/activities/${activity.id}`),
     })),
     past, tz, heard,
     remindersOff: created.some((a) => a.deadline_at && a.status !== "completed") && !user.UserSetting?.notify_whatsapp,
-  });
+  };
+}
+
+const answerFor = (r) => (r.items.length || r.past.length ? Msg.recorded(r) : Msg.nothingFound(r));
+
+/* Rekaman dari halaman /rekam: hasilnya ditampilkan di aplikasi, konfirmasinya dikirim ke WhatsApp */
+export async function recordFromApp(userId, audio, { notify }) {
+  const user = await User.findByPk(userId, { include: [UserSetting] });
+  const [session] = await WaSession.findOrCreate({ where: { user_id: user.id } });
+  const result = await capture(user, session, okTz(user.timezone), { audio });
+
+  const toWhatsApp = notify && !!user.phone && !!user.phone_verified_at && result.items.length > 0;
+  if (toWhatsApp) // tidak ditunggu: catatan sudah tersimpan walau pesan gagal terkirim
+    sendWhatsApp({ to: user.phone, text: answerFor(result) })
+      .catch((e) => console.error(`Konfirmasi WA (user #${user.id}) gagal:`, e.message));
+
+  return {
+    heard: result.heard,
+    whatsapp: toWhatsApp,
+    items: result.items.map(({ activity: a, category, noTime }) => ({
+      id: a.id, title: a.title, status: a.status, deadline_at: a.deadline_at, category, no_time: noTime,
+    })),
+    past: result.past.map((p) => ({ title: p.title, deadline_at: p.deadline })),
+  };
 }
 
 /* ================= Pesan masuk ================= */
@@ -222,7 +247,7 @@ export async function handleInbound(b) {
   const tz = okTz(user.timezone);
   try {
     switch (cmd?.name) {
-      case "help": return await reply(Msg.help());
+      case "help": return await reply(Msg.help(link("/rekam")));
       case "list": return await reply(await listOpen(user, session, tz));
       case "done": return await reply(await markDone(user, session, cmd.n));
       case "undo": return await reply(await undo(user, session));
@@ -232,7 +257,7 @@ export async function handleInbound(b) {
       case "start":
         if (b.url) break; // file dengan keterangan "/tally": langsung diproses
         await extend(session);
-        return await reply(Msg.started(user, SESSION_MIN));
+        return await reply(Msg.started(user, SESSION_MIN, link("/rekam")));
       default:
     }
 
@@ -243,11 +268,11 @@ export async function handleInbound(b) {
       const text = (cmd ? cmd.text : String(b.message || "")).trim();
       // penanda dari Fonnte untuk pesan bukan teks yang filenya tidak ikut dikirim
       if (!text || /^non[- ]?text message$/i.test(text))
-        return await reply(Msg.noFile());
+        return await reply(Msg.noFile(link("/rekam")));
       input = { text };
     }
 
-    const answer = await record(user, session, tz, input);
+    const answer = answerFor(await capture(user, session, tz, input));
     await extend(session);
     await reply(answer);
   } catch (e) {
